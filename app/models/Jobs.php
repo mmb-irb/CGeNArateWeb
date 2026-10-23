@@ -12,7 +12,7 @@ class Jobs extends Model {
 			"pid" => $pid,
 			"owner" => $owner,
 			"status" => $status,
-			"mtime" => new \MongoDate()
+			"mtime" => new \MongoDB\BSON\UTCDateTime()
 		);
 
 		// create document
