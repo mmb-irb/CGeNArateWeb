@@ -96,8 +96,21 @@ class UploadController extends Controller {
 		//$inputs = $request->getParsedBody();
 		$inputs = $request->getQueryParams();
 
+		// The three values go into a shell command: accept only a DNA sequence, a protein code
+		// from the site's own list and a position number, and quote every argument.
+		$seq = strtoupper(is_string($inputs['seq'] ?? null) ? $inputs['seq'] : '');
+		$prot = is_string($inputs['prot'] ?? null) ? $inputs['prot'] : '';
+		$pos = is_string($inputs['pos'] ?? null) ? $inputs['pos'] : '';
+
+		if(!preg_match('/^[ACGT]+$/D', $seq) || strlen($seq) > 100000
+			|| !in_array($prot, array_column($this->getPDBList(), 'code'), true)
+			|| !preg_match('/^[0-9]{1,6}$/D', $pos)) {
+			return $response->withStatus(400)->withJson(['error' => 'Invalid sequence, protein or position']);
+		}
+
 		//$command = sprintf($this->global['affinity']['script'], $this->global['scriptsGlobals'], $inputs["seq"], $inputs["prot"], $inputs["pos"], $this->global['affinity']['param1'], $this->global['affinity']['param2'], $this->global['affinity']['param3']);
-		$command = sprintf($this->global['affinity']['script'], $inputs["seq"], $inputs["prot"], $inputs["pos"], $this->global['affinity']['param1'], $this->global['affinity']['param2'], $this->global['affinity']['param3']);
+		$command = sprintf($this->global['affinity']['script'], escapeshellarg($seq), escapeshellarg($prot), escapeshellarg($pos),
+			escapeshellarg($this->global['affinity']['param1']), escapeshellarg($this->global['affinity']['param2']), escapeshellarg($this->global['affinity']['param3']));
 		exec($command, $output);
 
 		array_shift($output);
@@ -114,11 +127,11 @@ class UploadController extends Controller {
 		}
 
 		$lastx = end($arrayXDataPlot);
-		$additionalx = range($lastx + 1, strlen($inputs["seq"]));
+		$additionalx = range($lastx + 1, strlen($seq));
 		$arrayXDataPlot = array_merge($arrayXDataPlot, $additionalx);
 
 		$county = count($arrayYDataPlot);
-		$additionaly = array_fill($county + 1, strlen($inputs["seq"]) - $county + 1, 'null');
+		$additionaly = array_fill($county + 1, strlen($seq) - $county + 1, 'null');
 		$arrayYDataPlot = array_merge($arrayYDataPlot, $additionaly);
 
 		$px = $this->generateJSONVar($arrayXDataPlot, 'number');
@@ -156,7 +169,16 @@ class UploadController extends Controller {
 			$this->flash->addMessage('error', 'ERROR: You must fill all fields.');
 			$this->logger->error("WEB - Upload data: form data incomplete", [$inputs]);
 			echo '{ "status":0, "msg":"ERROR: You must fill all compulsory fields." }';
-			return false;	
+			return false;
+		}
+
+		// These values are written into the job's shell script (launch.sh) and its protein
+		// list: accept only what the form offers.
+		$invalid = $this->checkJobInputs($inputs);
+		if($invalid !== null) {
+			$this->logger->error("WEB - Upload data: ".$invalid, []);
+			echo json_encode(['status' => 0, 'msg' => $invalid]);
+			return false;
 		}
 
 		switch($inputs['typeupload']) {
@@ -247,6 +269,39 @@ class UploadController extends Controller {
 					break;
 
 		}
+
+	}
+
+	// Returns null when every job value is one the form can send, otherwise the message to show
+	private function checkJobInputs($inputs) {
+
+		$whole = function($v, $min, $max) {
+			return is_string($v) && preg_match('/^-?[0-9]{1,9}$/D', $v) && (int)$v >= $min && (int)$v <= $max;
+		};
+		$oneOf = function($v, $allowed) {
+			return is_string($v) && in_array($v, array_map('strval', $allowed), true);
+		};
+
+		if(!$oneOf($inputs['typeupload'] ?? null, [1, 2])) return 'Invalid upload type';
+		if(!$oneOf($inputs['tool'] ?? null, array_keys($this->global['input']['tools']))) return 'Invalid tool';
+		if(!$oneOf($inputs['resolution'] ?? null, array_keys($this->global['input']['resolution']))) return 'Invalid resolution';
+		if(isset($inputs['numStruct']) && !$whole($inputs['numStruct'], 1, 500)) return 'The number of structures must be a whole number between 1 and 500';
+		if(isset($inputs['iterStruct']) && !$whole($inputs['iterStruct'], 1, 70000000)) return 'The number of iterations must be a whole number between 1 and 70000000';
+		if(isset($inputs['deltaLN']) && !$whole($inputs['deltaLN'], -100000, 100000)) return 'The linking number difference must be a whole number';
+		if(isset($inputs['email']) && $inputs['email'] !== '' && !(is_string($inputs['email']) && filter_var($inputs['email'], FILTER_VALIDATE_EMAIL))) return 'Invalid email address';
+
+		if($inputs['tool'] === '3') {
+			if(empty($inputs['protein']) || !is_array($inputs['protein'])) return 'Please add at least one protein';
+			$codes = array_column($this->getPDBList(), 'code');
+			foreach($inputs['protein'] as $p) {
+				if(!is_array($p)
+					|| !$oneOf($p['code'] ?? null, $codes)
+					|| !$whole($p['length'] ?? null, 1, 100000)
+					|| !$whole($p['position'] ?? null, 1, 100000)) return 'Invalid protein data';
+			}
+		}
+
+		return null;
 
 	}
 

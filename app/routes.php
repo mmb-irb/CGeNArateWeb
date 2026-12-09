@@ -59,9 +59,15 @@ $app->group('', function() use ($container) {
 
 	// POST PROCESS
 	//
-	$this->get('/end/jobs/{id}', 'postProcessController:endOfJobs');
-	$this->get('/cron/autoclean', 'postProcessController:autoClean');
-	$this->get('/warning/mail/{id}', 'postProcessController:sendWarnUser');
+	// Only called from inside the server (the job script uses containerURL; the cleanup runs
+	// from cron): refuse requests that came through Traefik, which always adds X-Forwarded-For.
+	$internalOnly = function($request, $response, $next) {
+		if($request->hasHeader('X-Forwarded-For')) return $response->withStatus(404);
+		return $next($request, $response);
+	};
+	$this->get('/end/jobs/{id}', 'postProcessController:endOfJobs')->add($internalOnly);
+	$this->get('/cron/autoclean', 'postProcessController:autoClean')->add($internalOnly);
+	$this->get('/warning/mail/{id}', 'postProcessController:sendWarnUser')->add($internalOnly);
 
 	// JS GLOBALS
 	//
