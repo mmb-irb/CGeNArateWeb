@@ -97,25 +97,9 @@ $container['db'] = function ($c) {
 };
 
 
-// MAILER
-$container['mailer'] = function ($c) {
-
-	$mailer = new PHPMailer;
-	
-	$mailer->CharSet = 'UTF-8';
-	$mailer->IsSMTP();
-	$mailer->SMTPDebug = 0;
-	$mailer->Host = $c->get('settings')['mail']['host'];
-	$mailer->SMTPAuth = true;
-	$mailer->SMTPSecure = 'ssl';
-	$mailer->Port =  $c->get('settings')['mail']['port'];
-	$mailer->Username = $c->get('settings')['mail']['login'];
-	$mailer->Password = $c->get('settings')['mail']['password'];
-	$mailer->isHTML(true);
-
-	return new App\Models\Mailer($c->view, $mailer);
-
-};
+// MAILER: removed with PHPMailer on 2026-12-10. There were no mail settings, so it never sent
+// anything, and its only live use (an admin upgrading a user) is gone: CGNAW has no users.
+// The job emails go through scripts/send-mail.py (PostProcessController).
 
 
 // CSRF

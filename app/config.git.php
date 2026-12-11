@@ -22,12 +22,6 @@ return [
 			'password' => 'XXXX',
 			'port'     => 'XXXX'
 		],
-		'mail' => [
-			'login' => 'XXXX',
-			'password' => 'XXXX',
-			'host' => 'XXXX',
-			'port' => 'XXXX'
-		],
 
 		'absoluteURL' => 'https://mmb.irbbarcelona.org/CGNAW/', 
 		'absoluteURLMail' => 'https://mmb.irbbarcelona.org/CGNAW/',
