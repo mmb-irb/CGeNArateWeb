@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-import docker
-import os
-import sys
 import argparse
+import base64
 import json
+import os
 import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 
 
 def replace_template_vars(html_content, variables):
@@ -33,57 +36,46 @@ def replace_template_vars(html_content, variables):
     return result
 
 
-def send_email_with_container(html_body, to, subject):
+def post(url, data, headers=None):
+    """POST to Google. Returns the answer (JSON) or raises an error with Google's explanation."""
     try:
-        client = docker.DockerClient(base_url='unix://var/run/docker.sock')
-    except Exception as e:
-        return False, f"❌ Could not connect to Docker: {e}"
+        with urllib.request.urlopen(urllib.request.Request(url, data, headers or {}), timeout=30) as answer:
+            return json.load(answer)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{url} answered {e.code}: {e.read().decode('utf-8', 'replace')[:500]}")
 
-    # Read credentials from environment variables
-    env = {
-        "CLIENT_ID": os.environ.get('CLIENT_ID'),
-        "CLIENT_SECRET": os.environ.get('CLIENT_SECRET'),
-        "REFRESH_TOKEN": os.environ.get('REFRESH_TOKEN'),
-        "TO": to,
-        "SUBJECT": subject,
-        "HTML_BODY": html_body,
-    }
 
-    # Run container with HTML body as environment variable
+def send_email(html_body, to, subject):
+    """
+    Send the email from the MMB tools' Gmail account, through Google's API. The account's keys are in the
+    container's environment (CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN)
+    """
     try:
-        container = client.containers.run(
-            image=os.environ.get('MAIL_SENDER_IMAGE'),
-            environment=env,
-            detach=True,
-            remove=False,  # Don't auto-remove so we can read logs
-        )
+        token = post('https://oauth2.googleapis.com/token', urllib.parse.urlencode({
+            'client_id': os.environ['CLIENT_ID'],
+            'client_secret': os.environ['CLIENT_SECRET'],
+            'refresh_token': os.environ['REFRESH_TOKEN'],
+            'grant_type': 'refresh_token',
+        }).encode())['access_token']
 
-        # Wait for container to finish
-        result = container.wait()
+        # One line per header: a line break in the address or the subject would add headers of its own
+        to, subject = ' '.join(to.split()), ' '.join(subject.split())
+        html_body = html_body.rstrip('\n')
+        message = f'To: {to}\nSubject: {subject}\nContent-Type: text/html; charset=UTF-8\n\n{html_body}'
 
-        # Get logs before removing
-        try:
-            logs = container.logs().decode()
-        except Exception as log_error:
-            logs = f"Could not retrieve logs: {log_error}"
+        post('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+             json.dumps({'raw': base64.urlsafe_b64encode(message.encode()).decode()}).encode(),
+             {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'})
+        return True, "✅ Email sent successfully"
 
-        # Now remove the container
-        try:
-            container.remove()
-        except Exception:
-            pass  # Container might already be removed
-
-        if result["StatusCode"] == 0:
-            return True, "✅ Email sent successfully"
-        else:
-            return False, f"❌ Email sending failed\n{logs}"
-
+    except KeyError as e:
+        return False, f"❌ Email sending failed: {e} is missing"
     except Exception as e:
-        return False, f"❌ Error running container: {e}"
+        return False, f"❌ Email sending failed\n{e}"
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Send email via mail_sender container')
+    parser = argparse.ArgumentParser(description='Send an email from the MMB tools account (Gmail)')
     parser.add_argument('--to', required=True, help='Recipient email address')
     parser.add_argument('--subject', required=True, help='Email subject')
 
@@ -122,7 +114,7 @@ def main():
         html_body = replace_template_vars(html_body, variables)
 
     # Send email
-    success, message = send_email_with_container(html_body, args.to, args.subject)
+    success, message = send_email(html_body, args.to, args.subject)
     print(message)
 
     sys.exit(0 if success else 1)
