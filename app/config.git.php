@@ -3,7 +3,7 @@
 return [
 
 	'settings' => [
-		'displayErrorDetails' => true,
+		'displayErrorDetails' => false,   // true only on your own computer: it shows file paths and code to visitors
 		'view' => [
 			'path' => __DIR__ . '/../resources/views',
 			'twig' => [
