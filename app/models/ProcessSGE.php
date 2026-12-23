@@ -57,8 +57,8 @@ class ProcessSGE extends Model{
 
 			exec($command, $op);
 
-			$output = json_decode($op[0], true);
-			$status = $output['status'];
+			$output = json_decode($op[0] ?? '', true);
+			$status = $output['status'] ?? '';
 
 			if($status == 'done' || $status == '') {
 				return 5;
@@ -117,8 +117,8 @@ class ProcessSGE extends Model{
 
 			exec($command, $op);
 
-			$output = json_decode($op[0], true);
-			$pid = $output['job_id'];
+			$output = json_decode($op[0] ?? '', true);
+			$pid = $output['job_id'] ?? null;
 
 			return $pid;
 		}
@@ -145,8 +145,8 @@ class ProcessSGE extends Model{
 
 			exec($command, $op);
 
-			$output = json_decode($op[0], true);
-			$success = $output['success'];
+			$output = json_decode($op[0] ?? '', true);
+			$success = $output['success'] ?? null;
 
 			return $success;
 

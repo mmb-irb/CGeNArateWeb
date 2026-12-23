@@ -33,10 +33,14 @@ class UploadController extends Controller {
 
 	public function input($request, $response, $args) {
 
-		if(isset($args['sampletype'])) {
+		$sampleType = $args['sampletype'] ?? null;
+		$sampleNP = null;
+
+		if(isset($sampleType)) {
+			$input = $this->global['input'];
 			$sampleinput = true;
-			$sampleSequence = $this->global['input']['samplesequence'][$args['sampletype']];
-			$numStr = $this->global['input']['numstructures'][$args['sampletype']];
+			$sampleSequence = $input['samplesequence'][$sampleType] ?? null;
+			$numStr = $input['numstructures'][$sampleType] ?? null;
 		} else {
 			$sampleinput = false;
 			$sampleSequence = $this->global['input']['samplesequence'][0];
@@ -49,8 +53,8 @@ class UploadController extends Controller {
 				'title' => 'Input Data - '.$this->global['longProjectName'],
 				'description' => 'Upload all the data to create a new project',
 				'basename' => 'input',
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 			],
 			'tools' => $this->global['input']['tools'],
 			'types' => $this->global['input']['types'],
@@ -62,7 +66,7 @@ class UploadController extends Controller {
 			'numStr' => $numStr,
 			'sampleProtein' =>  $this->global['input']['sampleprot'],
 			'sampleinput' => $sampleinput,
-			'sampleType' =>  $args['sampletype']
+			'sampleType' =>  $sampleType
 		];  
 
 		$this->view->render($response, 'input.html', $vars);
@@ -352,6 +356,8 @@ class UploadController extends Controller {
 	}
 
 	private function saveFileAndData($file, $inputs, $path, $fileName, $tmpFile, $tmpFile2 = null) {
+
+		$fileName2 = null;
 
 		switch($inputs['typeupload']) {
 

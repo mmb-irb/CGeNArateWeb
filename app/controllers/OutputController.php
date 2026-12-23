@@ -23,6 +23,8 @@ class OutputController extends Controller {
 
 		$project = $this->getData($args['id']);
 
+		if(!$project) return $response->withStatus(404);
+
 		if($project->resolution == 1) $resolution = "AA";
 		else  $resolution = "CG";
 
@@ -138,16 +140,35 @@ class OutputController extends Controller {
 		// EQUILIBRATED
 		if (in_array(1, $flextypes)) {
 			$fst = $this->getFlexSubTypes($folder, 'eq', $tool);
-			$firsttype[0] = $fst[0];
+			$firsttype[0] = $fst[0] ?? null;
 		}
 
 		// TRAJECTORY
 		if (in_array(2, $flextypes)) {
 			$fst = $this->getFlexSubTypes($folder, 'traj', $tool);
-			$firsttype[1] = $fst[0];
+			$firsttype[1] = $fst[0] ?? null;
 		}
 
 		return $firsttype;
+
+	}
+
+	// name of the first analysis available, null if there isn't any
+	private function getFlexName($number) {
+
+		$names = $this->global['flextypes'];
+
+		return $names[$number ?? ''] ?? null;
+
+	}
+
+	// steps of the project's workflow, empty if they aren't in the database
+	private function getStoredSteps($projectData) {
+
+		$docs = $this->db->getDocuments("workflowSteps", ["_id" => $this->getWFID($projectData)], []);
+		$doc = reset($docs);
+
+		return $doc ? $doc->steps : '';
 
 	}
 
@@ -228,13 +249,7 @@ class OutputController extends Controller {
 
 	private function getWFSteps($projectData) {
 
-		$stepsID = $this->getWFID($projectData);
-
-		//$stepsID = "PROTDNA.AA.STTR.AN";
-
-		$steps = reset($this->db->getDocuments("workflowSteps", ["_id" => $stepsID], []))->steps;
-
-		return $this->getArrayOfSteps($steps, $projectData);
+		return $this->getArrayOfSteps($this->getStoredSteps($projectData), $projectData);
 	
 	}
 
@@ -260,17 +275,15 @@ class OutputController extends Controller {
 		$status = $this->sge->status($projectData->pid);
 
 
-		$path = $this->global['filesPath']
-						.$projectData->folder
-						.$this->global['flex']['folder'];
-
 		$flextypes = $this->getFlexTypes($projectData->folder);
 
 		$firsttype = $this->getFirstFlexType($flextypes, $projectData->folder, $projectData->tool);
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		
+		$types = $this->global['input']['types'];
+
 		// get WF steps
 		$wfSteps = $this->getWFSteps($projectData);
 
@@ -279,20 +292,20 @@ class OutputController extends Controller {
 				'title' => 'Output Summary - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output summary',
 				'basename' => 'summary',
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
 			'tool' => $this->global['input']['tools'][$projectData->tool],
-			'type' => $this->global['input']['types'][$projectData->toolType],
+			'type' => $types[$projectData->toolType ?? ''] ?? null,
 			'operations' => $this->global['input']['operations'],
 			'resolutions' => $this->global['input']['resolution'],
 			'traj' => $traj,
 			'inputSequence' => $inputSequence,
 			'status' => $status,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'absoluteURL' => $this->global['absoluteURL'],
 			'sample' => $sample,
@@ -307,12 +320,13 @@ class OutputController extends Controller {
 
 		$projectData = $this->getData($args['id']);
 
-		$currentLog = trim(shell_exec("egrep '\# STEP|GENERATING|BUILDING|\# TRAJECTORY|\# STRUCTURE' ".$this->global['diskPath'].$projectData->folder."/job.log"));
+		if(!$projectData) return $response->withStatus(404);
+
+		$currentLog = trim(shell_exec("egrep -s '\# STEP|GENERATING|BUILDING|\# TRAJECTORY|\# STRUCTURE' ".$this->global['diskPath'].$projectData->folder."/job.log"));
 		if($currentLog != "") $numCL = substr_count($currentLog, "\n") + 1;
 		else $numCL = 0;
 
-		$stepsID = $this->getWFID($projectData);
-		$allSteps = ltrim(preg_replace('/[#]+/', "\n".'\0', reset($this->db->getDocuments("workflowSteps", ["_id" => $stepsID], []))->steps));
+		$allSteps = ltrim(preg_replace('/[#]+/', "\n".'\0', $this->getStoredSteps($projectData)));
 
 		$arrSteps = explode("\n", $allSteps);
 
@@ -342,7 +356,7 @@ class OutputController extends Controller {
 						<span class="progress-marker">'.$icon.'</span>
 						<span class="progress-text">
 							<h4 class="progress-title">Waiting for a free processor</h4>
-							'.$s.'
+							
 						</span>
 					</li>';
 
@@ -458,6 +472,8 @@ class OutputController extends Controller {
 
 	private function getContactsJSON($path, $subsection, $type) {
 
+		$output = null;
+
 		switch($type) {
 			case 'NUC-NUC': 
 				$typ = 'NUC-NUC';
@@ -494,6 +510,11 @@ class OutputController extends Controller {
 	private function getContactsHeatmapJSON($longpath, $subsection, $type, $prots = null) {
 
 		$path = $longpath.$type.'/';
+
+		if(!is_dir($path)) {
+			$this->logger->error("WEB - Folder not found", [$path]);
+			return '{"error": true}';
+		}
 
 		switch($type) {
 
@@ -631,6 +652,8 @@ class OutputController extends Controller {
 
 	private function getStiffnessJSON($path, $subsection, $type) {
 
+		$output = null;
+
 		switch($subsection) {
 			case 'helical': 
 				switch($type){
@@ -652,6 +675,8 @@ class OutputController extends Controller {
 	}
 
 	private function getCircularJSON($path, $subsection, $type, $strtype) {
+
+		$output = null;
 
 		if($strtype == 'traj') {
 
@@ -684,6 +709,8 @@ class OutputController extends Controller {
 	}
 
 	private function getBendingJSON($path, $subsection, $type, $strtype) {
+
+		$output = null;
 
 		if($strtype == 'eq') {
 
@@ -736,6 +763,8 @@ class OutputController extends Controller {
 
 	private function getEnergyJSON($path, $subsection, $type, $strtype, $proteins = null) {
 
+		$output = null;
+
 		switch($subsection) {
 				case 'energy': 
 					switch($type){
@@ -758,6 +787,8 @@ class OutputController extends Controller {
 	}
 
 	private function getSasaJSON($path, $subsection, $type, $strtyp, $proteins = null, $proteinsList = null) {
+
+		$output = null;
 
 		//var_dump($path, $subsection, $type, $strtype);
 
@@ -1002,6 +1033,8 @@ class OutputController extends Controller {
 	}
 
 	private function getCurvesJSON($path, $subsection, $type) {
+
+		$output = null;
 
 		switch($subsection) {
 			case 'backbone_torsions': 
@@ -1599,9 +1632,13 @@ class OutputController extends Controller {
 		$strtype = $args["strtype"];
 		$section = $args["section"];
 		$subsection = $args["subsection"];
-		$type = $args["type"];
+		$type = $args["type"] ?? null;
 
 		$projectData = $this->getData($args['id']);
+
+		if(!$projectData) return $response->write('{"error": true}');
+
+		$proteins = $projectData->proteins ?? null;
 
 		if($projectData->resolution == 0) $res = "CG";
 		else $res = "AA";
@@ -1690,8 +1727,6 @@ class OutputController extends Controller {
 				.sprintf($this->global['flex']['folder'.$strtype], $res)
 				.$this->global['energy']['folder'];
 
-				if(isset($projectData->proteins)) $proteins = $projectData->proteins;
-
 				echo $this->getEnergyJSON($path, $subsection, $type, $strtype, $proteins);
 			break;
 
@@ -1700,8 +1735,6 @@ class OutputController extends Controller {
 				.$projectData->folder
 				.sprintf($this->global['flex']['folder'.$strtype], $res)
 				.$this->global['sasa']['folder'];
-
-				if(isset($projectData->proteins)) $proteins = $projectData->proteins;
 
 				$pathProt = $this->global['filesPath']
 				.$projectData->folder.'/';
@@ -1720,6 +1753,8 @@ class OutputController extends Controller {
 	}
 
 	private function getListOfProteins($path) {
+
+		$array = null;
 
 		chdir($path);
 
@@ -1755,23 +1790,23 @@ class OutputController extends Controller {
 		$pathProt = $this->global['filesPath']
 			.$projectData->folder.'/';
 
-		if($projectData->tool == 3) $proteinsList = $this->getListOfProteins($pathProt);
+		$proteinsList = $projectData->tool == 3 ? $this->getListOfProteins($pathProt) : null;
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses Contacts - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses contacts',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'contacts'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'flexsubtypes' => $flexsubtypes,
 			'proteinsList' => $proteinsList,
@@ -1790,9 +1825,9 @@ class OutputController extends Controller {
    	if(!file_exists($p.$c)) $this->logger->error("WEB - File not found", [$p.$c]);
 		if(!file_exists($p.$s)) $this->logger->error("WEB - File not found", [$p.$s]);
 
-		$evaluation = file($p.$e);
-		$collectivity = file($p.$c);
-		$stiffness = file($p.$s);
+		$evaluation = file_exists($p.$e) ? file($p.$e) : [];
+		$collectivity = file_exists($p.$c) ? file($p.$c) : [];
+		$stiffness = file_exists($p.$s) ? file($p.$s) : [];
 
 		$array = array();
 
@@ -1801,9 +1836,9 @@ class OutputController extends Controller {
 		for ($i = 0; $i < 10; $i++) {
 			$array[$i][] = ($i + 1);
 			//$array[$i][] = rtrim($evaluation[$i]);
-			$array[$i][] = substr($evaluation[$i], 0, -5);
-			$array[$i][] = substr($collectivity[$i], 0, -5);
-			$array[$i][] = substr($stiffness[$i], 0, -5);
+			$array[$i][] = substr($evaluation[$i] ?? '', 0, -5);
+			$array[$i][] = substr($collectivity[$i] ?? '', 0, -5);
+			$array[$i][] = substr($stiffness[$i] ?? '', 0, -5);
 		}
 
 		return $array;
@@ -1835,22 +1870,22 @@ class OutputController extends Controller {
 
 		$firsttype = $this->getFirstFlexType($flextypes, $projectData->folder, $projectData->tool);
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses PCAZip - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses PCAZip',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'pcazip'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
 			'PCATable' => $PCATable,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'flexsubtypes' => $flexsubtypes,
 			'strType' => $args['strtype'],
@@ -1885,22 +1920,22 @@ class OutputController extends Controller {
 
 		$firsttype = $this->getFirstFlexType($flextypes, $projectData->folder, $projectData->tool);
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses End-to-end - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses end-to-end',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'end-to-end'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
 			//'PCATable' => $PCATable,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'flexsubtypes' => $flexsubtypes,
 			'strType' => $args['strtype'],
@@ -1923,21 +1958,21 @@ class OutputController extends Controller {
 
 		$firsttype = $this->getFirstFlexType($flextypes, $projectData->folder, $projectData->tool);
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses Stiffness - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses stiffness',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'stiffness'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'flexsubtypes' => $flexsubtypes,
 			'strType' => $args['strtype'],
@@ -1960,21 +1995,21 @@ class OutputController extends Controller {
 
 		$firsttype = $this->getFirstFlexType($flextypes, $projectData->folder, $projectData->tool);
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses Curves - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses curves',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'curves'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'flexsubtypes' => $flexsubtypes,
 			'strType' => $args['strtype'],
@@ -1997,8 +2032,9 @@ class OutputController extends Controller {
 
 		$firsttype = $this->getFirstFlexType($flextypes, $projectData->folder, $projectData->tool);
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
+		$eqTable = null;
 		if($args['strtype'] == 'eq') {
 			if($projectData->resolution == 0) $res = "CG";
 			else $res = "AA";
@@ -2014,14 +2050,14 @@ class OutputController extends Controller {
 				'title' => 'Output Flexibility Analyses Circular - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses circular',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'circular'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'flexsubtypes' => $flexsubtypes,
 			'strType' => $args['strtype'],
@@ -2045,6 +2081,8 @@ class OutputController extends Controller {
 
 		$firsttype = $this->getFirstFlexType($flextypes, $projectData->folder, $projectData->tool);
 
+		$res = null;
+		$eqTable = null;
 		if($args['strtype'] == 'eq') {
 			if($projectData->resolution == 0) $res = "CG";
 			else $res = "AA";
@@ -2055,21 +2093,21 @@ class OutputController extends Controller {
 			$eqTable = $this->getBendingTable($path);
 		}
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses Bending - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses bending',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'bending'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'resolution' => $res,
 			'flexsubtypes' => $flexsubtypes,
@@ -2102,26 +2140,28 @@ class OutputController extends Controller {
 			.$this->global['energy']['folder'];
 		$enTable = $this->getEnergyTable($path, "total_elastic_energy_meansd.csv");
 
+		$meansdTable = null;
+		$dnaprotTable = null;
 		if($projectData->tool == 3) {
 			$meansdTable = $this->getEnergyTable($path, "total_elastic_energy_unbound_meansd.csv");
 			$dnaprotTable = $this->getEnergyProtTable($path, "elastic_energy_meansd_dnaprot.csv", $projectData->proteins);
 		}
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses Energy - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses energy',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'energy'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'resolution' => $res,
 			'flexsubtypes' => $flexsubtypes,
@@ -2154,22 +2194,22 @@ class OutputController extends Controller {
 
 		$proteinsList = $this->getListOfProteins($pathProt);*/
 
-		if(isset($args['sample'])) $sample = true;
+		$sample = isset($args['sample']);
 
 		$vars = [
 			'page' => [
 				'title' => 'Output Flexibility Analyses SASA - '.$this->global['longProjectName'],
 				'description' => $this->global['longProjectName'] . ' output flexibility analyses Sasa',
 				'basename' => 'flex'.$args['strtype'],
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				'flexname' => 'sasa'
 			],
 			'id' => $args['id'],
 			'projectData' => $projectData,
 			//'PCATable' => $PCATable,
-			'defaultFlexEQ' => $this->global['flextypes'][$firsttype[0]],
-			'defaultFlexTRAJ' => $this->global['flextypes'][$firsttype[1]],
+			'defaultFlexEQ' => $this->getFlexName($firsttype[0] ?? null),
+			'defaultFlexTRAJ' => $this->getFlexName($firsttype[1] ?? null),
 			'flextypes' => $flextypes,
 			'flexsubtypes' => $flexsubtypes,
 			//'proteinsList' => $proteinsList,
@@ -2185,7 +2225,8 @@ class OutputController extends Controller {
 
 		$projectData = $this->getData($args['id']);
 
-		$status = $this->sge->status($projectData->pid);
+		// a project that doesn't exist has nothing running
+		$status = $projectData ? $this->sge->status($projectData->pid) : 5;
 
 		echo '{ "status":'.$status.' }';
 
@@ -2194,6 +2235,8 @@ class OutputController extends Controller {
 	public function downloadFile($request, $response, $args) {
 
 		$projectData = $this->getData($args['id']);
+
+		if(!$projectData) return $this->view->render($response->withStatus(404), '404.html', $this->varsNF);
 
 		chdir($this->global['filesPath'].$projectData->folder);
 

@@ -35,8 +35,8 @@ final class Error extends \Slim\Handlers\Error
             'title' => $this->container->global['longProjectName'].' - Database not found!',
             'description' => 'Cannot connect to the database',
             'basename' => 'errordb',
-            'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-			'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+            'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+			'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
             ],
         ]; 
 

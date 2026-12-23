@@ -14,8 +14,8 @@ class StaticPagesController extends Controller {
 				'basename' => $bn,
 				'helpname' => $hn,
 				'analname' => $an,
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 			],
 		];  
 

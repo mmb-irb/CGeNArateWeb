@@ -56,8 +56,8 @@ $container['notFoundHandler'] = function ($c) {
 				'title' => 'MC DNA - Page not found!',
 				'description' => 'The page you\'re requesting doesn\'t exist',
 				'basename' => 'error',
-				'cookies' => $_COOKIE['cookie_consent'] === null ? true : false,
-				'ga' => $_COOKIE['cookie_consent'] === 'accepted' ? true : false,
+				'cookies' => ($_COOKIE['cookie_consent'] ?? null) === null ? true : false,
+				'ga' => ($_COOKIE['cookie_consent'] ?? null) === 'accepted' ? true : false,
 				],
 			]; 
 			$c->logger->error("WEB - Page not found", [$request->getUri()->getPath()]);	
