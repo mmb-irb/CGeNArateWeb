@@ -83,6 +83,7 @@ class Guard
      * @param null|callable          $failureCallable
      * @param integer                $storageLimit
      * @param integer                $strength
+     * @param boolean                $persistentTokenMode
      * @throws RuntimeException if the session cannot be found
      */
     public function __construct(
@@ -141,8 +142,8 @@ class Guard
     {
         $this->validateStorage();
 
-        // Validate POST, PUT, DELETE, PATCH requests
-        if (in_array($request->getMethod(), ['POST', 'PUT', 'DELETE', 'PATCH'])) {
+        // Validate all requests except GET, HEAD, OPTIONS and TRACE
+        if (!in_array(strtoupper($request->getMethod()), ['GET', 'HEAD', 'OPTIONS', 'TRACE'], true)) {
             $body = $request->getParsedBody();
             $body = $body ? (array)$body : [];
             $name = isset($body[$this->prefix . '_name']) ? $body[$this->prefix . '_name'] : false;
@@ -159,6 +160,9 @@ class Guard
         // Generate new CSRF token if persistentTokenMode is false, or if a valid keyPair has not yet been stored
         if (!$this->persistentTokenMode || !$this->loadLastKeyPair()) {
             $request = $this->generateNewToken($request);
+        } elseif ($this->persistentTokenMode) {
+            $pair = $this->loadLastKeyPair() ? $this->keyPair : $this->generateToken();
+            $request = $this->attachRequestAttributes($request, $pair);
         }
 
         // Enforce the storage limit
@@ -219,14 +223,14 @@ class Guard
      * 
      * @return ServerRequestInterface PSR7 response object.
      */
-    public function generateNewToken(ServerRequestInterface $request) {
+    public function generateNewToken(ServerRequestInterface $request)
+    {
         
         $pair = $this->generateToken();
-        
-        $request = $request->withAttribute($this->prefix . '_name', $pair[$this->prefix . '_name'])
-            ->withAttribute($this->prefix . '_value', $pair[$this->prefix . '_value']);
 
-        return $request;        
+        $request = $this->attachRequestAttributes($request, $pair);
+
+        return $request;
     }
 
     /**
@@ -375,6 +379,17 @@ class Guard
                 unset($this->storage[$iterator->key()]);
             }
         }
+    }
+
+    /**
+     * @param ServerRequestInterface $request
+     * @param $pair
+     * @return static
+     */
+    protected function attachRequestAttributes(ServerRequestInterface $request, $pair)
+    {
+        return $request->withAttribute($this->prefix . '_name', $pair[$this->prefix . '_name'])
+            ->withAttribute($this->prefix . '_value', $pair[$this->prefix . '_value']);
     }
 
     /**
