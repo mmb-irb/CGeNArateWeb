@@ -5,12 +5,11 @@
  *  and bootstrapping
  */
 
-session_start();
-
-// Unset all of the session variables.
-if (isset($_COOKIE['PHPSESSID'])) {
-  setcookie('PHPSESSID', '', time() - 3600, '/');
-}
+// No session and no session cookie: nothing on the public pages needs them (sign in is switched off), and the
+// PHPSESSID cookie is shared with the other sites of the host, so deleting it here signed people out of them.
+// $_SESSION only lives for the current request; Slim's flash messages and the middleware expect it to exist.
+// If sign in comes back, start a session with a name and a path of its own (session_name, session_set_cookie_params).
+$_SESSION = ['old' => null, 'errors' => null];
 
 if (isset($_COOKIE['cookie_consent']) && $_COOKIE['cookie_consent'] === 'declined') {
   setcookie('_ga', '', time() - 3600, '/');
